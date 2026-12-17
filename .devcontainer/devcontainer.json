@@ -9,8 +9,9 @@
 // publishes it on the host (${PORT:-3080}).
 //
 // The container home (/data) is the default working directory; the example
-// override mounts this repository at /data/deepseek-harness-deploy, so the
-// editor opens the home directory with the repo inside it.
+// override persists that whole home from ./data, so the editor opens the
+// home with any repository checked out under data/ (for example
+// /data/repos/deepseek-harness-deploy) available inside it.
 //
 // Requires Docker Compose v2.24+ for the optional env_file in docker-compose.yml.
 {

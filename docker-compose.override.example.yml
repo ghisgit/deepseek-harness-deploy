@@ -3,23 +3,22 @@
 #   cp docker-compose.override.example.yml docker-compose.override.yml
 #
 # docker compose auto-merges this file with docker-compose.yml, so the base
-# file stays untouched. The override file is git-ignored (it references
-# personal files under data/), so create the mounted source files first —
-# a bind mount fails to start if its source does not exist.
+# file stays untouched. The override is git-ignored and is the persistence
+# layer: the base compose file runs without volumes, so container state is
+# lost on recreate unless this file is used.
 #
 # Notes:
-# - Do NOT mount the whole data/ directory over /data; mount individual
-#   files instead, one volume line per file. The container home is /data and
-#   the Harness home is /data/.dsh.
+# - `./data:/data` persists the whole container home. The Harness home is
+#   /data/.dsh inside it (profiles, settings, credentials, storages); other
+#   dotfiles and repositories under /data are persisted too. Do NOT mount
+#   individual files over /data instead: the whole home must come from one
+#   writable directory. A fresh clone has data/ via data/.gitkeep.
 # - The entrypoint runs `chown -R $PUID:$PGID /data` and `/mise` at startup:
 #   everything under those paths gets remapped to the container user.
-#   Drop the :ro suffix for files the container must be able to write.
-#   Read-only mounts under /data are tolerated (the chown warns and
-#   continues) but stay unwritable as their name implies.
-#   Mounts outside those paths, like /etc/profile.d below, are unaffected.
-# - Provider credentials can be supplied to the harness home as a
-#   $DSH_HOME/.env file (loaded on startup below), or set DEEPSEEK_API_KEY in
-#   the container environment. Do not commit real credentials.
+# - `mise:/mise` persists the mise toolchain, global config, cache and state.
+# - Provider credentials are configured in the web UI and stored under
+#   data/.dsh/; do not commit real credentials. `data/*` is git-ignored except
+#   data/.gitkeep.
 #
 # Local builds: the base compose pulls ghcr.io/ghisgit/deepseek-harness-deploy:latest
 # (the published cloud image). To build the image locally instead (e.g. when
@@ -36,16 +35,8 @@ services:
         DSH_VERSION: ${DSH_VERSION:-latest}
         DSH_NODE: ${DSH_NODE:-24}
     volumes:
-      # Writable dotfiles persisted from data/
-      - ./data/.npmrc:/data/.npmrc
-      - ./data/.gitconfig:/data/.gitconfig
-      # Harness-home .env, a documented credential/launch environment layer
-      - ./data/dsh-env:/data/.dsh/.env
-      # This repo itself, available inside the container home
-      - ./:/data/deepseek-harness-deploy
-      # Shell profile tweaks, sourced by login shells; safe as :ro because
-      # /etc is outside the chowned paths (/data and /mise)
-      - ./data/custom.sh:/etc/profile.d/custom.sh:ro
+      # Persist the whole container home (/data, including /data/.dsh).
+      - ./data:/data
       # Persist mise toolchains, global config, cache and state.
       - mise:/mise
 

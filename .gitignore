@@ -2,8 +2,4 @@
 docker-compose.override.yml
 data/*
 !data/.gitkeep
-dsh/*
-!dsh/.gitkeep
-# legacy host workspace directory (no longer mounted)
-workspace/
 *.tar

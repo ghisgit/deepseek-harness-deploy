@@ -1,7 +1,7 @@
 # DeepSeek Harness — Docker Compose deployment
 
 Debian-based Docker deployment of [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`)
-running in web mode, with persistent data on the host.
+running in web mode, with an optional persistent home on the host.
 
 DeepSeek Harness is DeepSeek's open-source agent harness: an architecture where everything is a plugin,
 powered by [Cordis](https://github.com/cordiverse/cordis). The image builds the Node.js CLI
@@ -15,14 +15,15 @@ powered by [Cordis](https://github.com/cordiverse/cordis). The image builds the 
 
 | Local path | Container path | Purpose |
 |---|---|---|
-| `dsh/` | `/data/.dsh` | The Harness home: profiles, `cordis.patch.yml` (operator layer), `settings.yaml`, `.credentials.yaml`, `.env`, `storages`, `.agent-presets` |
-| `data/` | file-by-file mounts (see below) | other project files you want available in the container home |
-| `entrypoint.sh` | `/entrypoint.sh` (baked into the image) | maps `PUID`/`PGID`, fixes ownership, binds dsh on loopback and relays the container interface to it, drops privileges |
+| `data/` | `/data` (via the override) | The whole container home, persisted when the override is used. `/data/.dsh` is the Harness home: profiles, `cordis.patch.yml` (operator layer), `settings.yaml`, `.credentials.yaml`, `storages`, `.agent-presets`. Other dotfiles, caches and repositories under `/data` are persisted too. Only `data/.gitkeep` is tracked. |
+| `entrypoint.sh` | `/usr/local/bin/entrypoint.sh` (baked into the image) | maps `PUID`/`PGID`, fixes ownership, binds dsh on loopback and relays the container interface to it, drops privileges |
 | `dsh-forward.mjs` | `/usr/local/bin/dsh-forward.mjs` (baked into the image) | transparent TCP relay from the container interface to dsh's loopback listener |
 
-The container home is `/data` and is also the default working directory; only
-the Harness home (`/data/.dsh`, mounted from `dsh/`) is persisted. The old
-host-side `workspace/` directory is left untouched but is no longer mounted.
+The container home is `/data` and is also the default working directory. The
+override persists it by mounting the local `data/` directory over `/data`. The
+base `docker-compose.yml` defines no volumes, so without the override the
+container home (including `/data/.dsh`) is discarded whenever the container is
+recreated.
 
 The optional WSL2 root filesystem is built from `wsl.Dockerfile` by the
 `build-wsl` workflow job; see [WSL2 image](#wsl2-image).
@@ -62,29 +63,36 @@ browser-trust fence still requires a loopback `Host` or a named
 
    Note: the optional `env_file` requires Docker Compose v2.24+.
 
-2. Start:
+2. Use the override for persistence (and, if desired, local image builds):
+
+   ```sh
+   cp docker-compose.override.example.yml docker-compose.override.yml
+   ```
+
+   The template mounts `./data:/data` (whole container home) and `mise:/mise`
+   (toolchain). It also includes a build block that tags the result with a
+   separate local name (`deepseek-harness-deploy:local`, see `DSH_LOCAL_IMAGE`),
+   so a locally built image is never confused with the cloud image. If you
+   only want persistence with the prebuilt GHCR image, keep the volumes and
+   remove the `build`/`image` overrides. Without this file, `docker compose`
+   pulls the cloud image but keeps no state between container recreations.
+
+3. Start:
 
    ```sh
    docker compose up -d
    ```
 
-   By default this pulls the prebuilt image from GHCR (see below). To build
-   the image locally instead, copy `docker-compose.override.example.yml` to
-   `docker-compose.override.yml` — its template includes the build block and
-   tags the result with a separate local name (`deepseek-harness-deploy:local`,
-   see `DSH_LOCAL_IMAGE`), so it is never confused with the cloud image.
-
-3. Open `http://127.0.0.1:3080` (the first visit needs the browser token printed
+4. Open `http://127.0.0.1:3080` (the first visit needs the browser token printed
    at startup — see [Networking](#networking)).
 
-4. Configure the model: open **Settings → Models**, enter a
+5. Configure the model: open **Settings → Models**, enter a
    [DeepSeek API key](https://platform.deepseek.com/), and save it. The key is
-   stored in `$DSH_HOME/.credentials.yaml`. (You can also pass
-   `DEEPSEEK_API_KEY` in the container environment.)
+   stored in `/data/.dsh/.credentials.yaml` (host path
+   `data/.dsh/.credentials.yaml` when the override is used).
 
-5. Choose a workspace: click **Choose workspace** and add the container's
-   `/data` home (or a directory you mounted under it, such as
-   `/data/deepseek-harness-deploy`).
+6. Choose a workspace: click **Choose workspace** and add the container's
+   `/data` home (or a directory under it, such as `/data/repos/...`).
 
 The container healthcheck probes the relay on the container interface; the
 status is shown as `(healthy)` in `docker ps`. An unauthenticated request
@@ -143,44 +151,34 @@ Rollback to a 0.2.0 image is safe: its entrypoint regenerates the `0.0.0.0`
 patch when `cordis.patch.yml` is absent. The new entrypoint never touches that
 file, so delete a stale patch before rolling forward again.
 
-## Persisting files into the container home (`/data`)
+## Persisting the container home (`/data`)
 
-dsh runs with `HOME=/data` and `DSH_HOME=/data/.dsh`. The local `data/`
-directory is used to persist other project files into the container home
-directory, such as `.gitconfig` or `.ssh`.
-
-Do **not** mount the whole `data/` directory over `/data` — it would shadow the
-container home. Mount individual files instead, via `docker-compose.override.yml`
-(so `docker-compose.yml` stays untouched — Compose auto-merges the override).
-
-Start from the tracked template:
-
-```sh
-cp docker-compose.override.example.yml docker-compose.override.yml
-```
+dsh runs with `HOME=/data`; the entrypoint uses `DSH_HOME=/data/.dsh` by
+default. Persistence is done by mounting the whole local `data/` directory over
+`/data` in `docker-compose.override.yml`:
 
 ```yaml
 services:
   dsh:
     volumes:
-      - ./data/.gitconfig:/data/.gitconfig:ro
+      - ./data:/data
+      - mise:/mise
 ```
 
-Add one volume line per file. Drop the `:ro` suffix for files the container
-must be able to write.
+This is exactly what `docker-compose.override.example.yml` provides. Everything
+under `/data` is persisted: the Harness home (profiles, settings, credentials,
+storages, sessions), other dotfiles such as `.gitconfig` or `.ssh`, caches, and
+any repositories checked out under it. Do **not** mount individual files over
+`/data`; the home must come from one writable directory. The tracked
+`data/.gitkeep` keeps `data/` present in a fresh clone so the bind mount has a
+source.
 
-`docker-compose.override.yml` is git-ignored (it references personal files such
-as `data/.gitconfig`, which are not tracked), so adjust it locally. Create the
-source file in `data/` first — the bind mount fails to start if it does not
-exist.
-
-Files in `data/` are committed to git (only `.gitkeep` is tracked by default),
-while runtime state under `dsh/` is git-ignored.
+`docker-compose.override.yml` is git-ignored, and `data/*` is git-ignored except
+`data/.gitkeep`. Do not commit runtime state or real credentials.
 
 ## Adding plugins
 
-Out-of-tree plugins are installed per profile with the dsh plugin command
-(which forwards to pnpm, bundled in the image):
+Out-of-tree plugins are installed per profile with the dsh plugin command:
 
 ```sh
 docker compose exec dsh dsh plugin --profile web add <package-or-git-spec>
@@ -194,17 +192,15 @@ docker compose restart dsh
 
 ## Toolchain (mise)
 
-The Node.js runtime is managed by [mise](https://mise.jdx.dev), which installs
-it under `/mise/data` (installs and `shims/`) with its config in
-`/mise/config` and its download cache in `/mise/cache`. Version-pinned shims
-are exposed on `PATH` from `/mise/data/shims` (`npm` and `npx` ride along with
-the Node distribution). `pnpm` — which `dsh plugin` forwards to — is installed
-globally via `npm` instead of mise: mise's standalone pnpm build is ~440MB, the
-npm package ~20MB, and this keeps the image small. The web UI runs on the
-version of Node that dsh requires (see `DSH_NODE`). Inside the container the
-agent can install a different Node version (or any npm package) with
-`mise install` / `mise use` / `npm install -g`; `/mise` is writable by the
-container user.
+The Node.js runtime and the `dsh` CLI are managed by
+[mise](https://mise.jdx.dev), which installs them under `/mise/data` (installs and
+`shims/`), with its config in `/mise/config`, download cache in `/mise/cache`
+and state in `/mise/state`. Version-pinned shims are exposed on `PATH` from
+`/mise/data/shims` (`npm` and `npx` ride along with the Node distribution).
+The web UI runs on the version of Node that dsh requires (see `DSH_NODE`).
+Inside the container the agent can install a different Node version (or any
+npm package) with `mise install` / `mise use` / `npm install -g`; `/mise` is
+writable by the container user and persisted through the `mise` volume.
 
 ## Baked-in user and sudo
 
@@ -277,6 +273,60 @@ docker export dsh-wsl -o deepseek-harness-deploy-wsl.tar
 docker rm dsh-wsl
 ```
 
+## WSL containers (`wslc`)
+
+Windows can also run the standard deployment image directly as a Linux
+container through `wslc.exe`, the container CLI built into
+[WSL](https://learn.microsoft.com/windows/wsl/tutorials/wsl-containers).
+This path uses the normal multi-arch `latest` image (not the `:wsl` rootfs
+tag) and does not need Docker Compose.
+
+Prerequisites:
+
+- WSL version 2.9.3 or newer (`wsl --update`, then verify with `wslc version`);
+- PowerShell opened in the repository root, where `data/` exists from the
+  checked-in `data/.gitkeep`.
+
+Create the named volume for the mise toolchain and start the container:
+
+```powershell
+wslc volume create dsh-mise
+
+wslc run -d --name dsh `
+  -p 127.0.0.1:3080:3080 `
+  -v "${PWD}\data:/data" `
+  -v dsh-mise:/mise `
+  -e DSH_PORT=3080 `
+  ghcr.io/ghisgit/deepseek-harness-deploy:latest
+```
+
+Notes:
+
+- `-v "${PWD}\data:/data"` persists the whole container home, including
+  `/data/.dsh` (profiles, sessions and credentials), just like
+  `./data:/data` in `docker-compose.override.yml`. `dsh-mise:/mise` persists
+  the mise toolchain, config, cache and state.
+- The image's default command is `web --no-open`; the entrypoint sets
+  `DSH_HOME=/data/.dsh` and starts dsh on loopback behind the TCP relay. Keep
+  `DSH_PORT` equal to the container port in `-p`.
+- `wslc` has no Compose support and does not read `.env` automatically. Pass
+  settings explicitly with `-e`, for example
+  `-e PUID=1000 -e PGID=1000` or `-e DSH_TRUSTED_HOSTS=my-host:3080`. If you
+  change the port, update both `-e DSH_PORT=<port>` and the `-p` mapping.
+- For LAN access, publish with `-p 0.0.0.0:3080:3080` and add the host you use
+  to `DSH_TRUSTED_HOSTS`; the [Security](#security) caveats still apply.
+
+Open `http://127.0.0.1:3080` and read the browser token from the logs:
+
+```powershell
+wslc logs -f dsh
+```
+
+Manage the container with `wslc stop dsh`, `wslc start dsh`,
+`wslc exec -it dsh bash`, and `wslc rm dsh`. Removing the container keeps both
+`data/` and the `dsh-mise` volume; remove the volume explicitly with
+`wslc volume rm dsh-mise` if you want to discard the toolchain.
+
 ## Developing with VS Code (Dev Containers)
 
 The repo ships a `.devcontainer/devcontainer.json` that attaches VS Code to
@@ -299,8 +349,10 @@ Usage:
 What you get:
 
 - A shell/editor session in `/data` (the container home) as the baked `dsh`
-  user, with passwordless `sudo` available; the example override mounts this
-  repository at `/data/deepseek-harness-deploy`.
+  user, with passwordless `sudo` available. The example override persists the
+  whole home from `./data`, so a repository checked out under `data/` (for
+  example `data/repos/deepseek-harness-deploy`) is available at the
+  corresponding path inside `/data`.
 - The running dsh web server is reachable directly at
   `http://localhost:${PORT:-3080}` via compose's own port publishing — no
   VS Code port forwarding needed.
@@ -323,14 +375,15 @@ stops the web server too — it is the same service.
 | `PORT` | `3080` | Web server port (host:container) |
 | `DSH_VERSION` | `latest` | dsh version for local image builds, e.g. `0.1.1-rc.2` |
 | `DSH_NODE` | `24` | mise-managed Node.js major line (e.g. `24`) |
-| `DSH_PNPM` | `latest` | pnpm version, installed globally via npm |
 | `DSH_LOCAL_IMAGE` | `deepseek-harness-deploy:local` | Image tag for local builds (distinct from the `ghcr.io/ghisgit/deepseek-harness-deploy:latest` cloud image) |
 | `BIND_ADDRESS` | `127.0.0.1` | Host address to publish; `0.0.0.0` exposes the harness to the network |
 | `DSH_BIND_IP` | *(auto: container IPv4)* | Non-loopback address the in-container relay listens on; set for multi-homed containers |
 | `DSH_TRUSTED_HOSTS` | *(empty)* | Extra `/api` browser-trust authorities (comma-separated) |
 | `PUID` / `PGID` | `1000` | Host user/group id the container runs as |
-| `DATA_DIR` | `./dsh` | Host directory holding the Harness home (mounted at `/data/.dsh`) |
-| `DEEPSEEK_API_KEY` | *(empty)* | Provider key; also configurable in the web UI |
+
+Persistence is not configurable through `.env`: the override mounts the fixed
+`./data` directory. Provider credentials are configured in the web UI (stored
+under `data/.dsh/`), not passed through the container environment.
 
 ## License
 

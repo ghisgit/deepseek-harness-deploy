@@ -33,12 +33,4 @@ services:
       # passed to `dsh web --trusted-host`; the relay's own address is added
       # automatically).
       DSH_TRUSTED_HOSTS: ${DSH_TRUSTED_HOSTS:-}
-      # Optional provider credentials; dsh also reads DEEPSEEK_API_KEY from the
-      # web UI (Settings -> Models) into $DSH_HOME/.credentials.yaml.
-      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-    volumes:
-      # The whole Harness home (profiles, settings.yaml, .credentials.yaml,
-      # .env, storages, .agent-presets) is persisted. `cordis.patch.yml` is an
-      # operator layer; the entrypoint never writes or moves it.
-      - ${DATA_DIR:-./dsh}:/data/.dsh
     command: ["web", "--no-open"]

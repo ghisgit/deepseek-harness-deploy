@@ -1,4 +1,9 @@
-# Line endings must survive cross-platform checkouts: the shell script needs
-# LF for its shebang, and batch files conventionally use CRLF.
+# Default every text file to LF on checkout so shell scripts and containers
+# keep working across platforms; batch files conventionally use CRLF.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.tar binary
+
+# Explicit rules for the dev container initializers.
 .devcontainer/initialize text eol=lf
 .devcontainer/initialize.cmd text eol=crlf

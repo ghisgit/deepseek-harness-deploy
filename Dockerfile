@@ -28,14 +28,13 @@ RUN if [ "${DSH_VERSION}" = "latest" ]; then \
 
 RUN groupadd -o -g 1000 dsh \
     && useradd -o -u 1000 -g 1000 -d /data -s /bin/bash dsh \
-    && mkdir -p /data/.dsh \
+    && mkdir -p /data \
     && chown -R dsh:dsh /data \
     && usermod -aG sudo dsh \
     && echo "dsh ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/dsh \
     && chmod 0440 /etc/sudoers.d/dsh
 
-ENV HOME=/data \
-    DSH_HOME=/data/.dsh
+ENV HOME=/data
 
 WORKDIR /data
 

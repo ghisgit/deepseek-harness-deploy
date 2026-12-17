@@ -13,7 +13,8 @@ FORWARD_SCRIPT="/usr/local/bin/dsh-forward.mjs"
 log() { printf 'dsh-entrypoint: %s\n' "$*"; }
 warn() { printf 'dsh-entrypoint: warning: %s\n' "$*" >&2; }
 
-# The Harness home must exist before its ownership is fixed.
+# The Harness home lives under the container home; ensure it exists before
+# its ownership is fixed.
 mkdir -p "$DSH_HOME"
 mise config set -g "tools.npm:@deepseek-ai/dsh" "$DSH_VERSION"
 
@@ -36,9 +37,9 @@ if [ "$(id -u)" = "0" ]; then
         useradd -o -u "$PUID" -g "$PGID" -d "$HOME" -s /bin/bash "$DSH_USER"
     fi
 
-    # The recursive home chown also covers $DSH_HOME (a mount under it) and
-    # any project mounts, matching the previous deployment's ownership
-    # behaviour. /mise holds the toolchain written as root at build time.
+    # The whole home, including $DSH_HOME, may be a host bind mount from
+    # data/. The recursive chown keeps it owned by the runtime user. /mise
+    # holds the toolchain written as root at build time.
     chown -R "$PUID:$PGID" "$HOME" 2>/dev/null || \
         warn "chown failed for some paths under $HOME (read-only mounts?)"
     chown -R "$PUID:$PGID" /mise 2>/dev/null || \
@@ -137,8 +138,8 @@ FORWARD_ENABLED=0
 BIND_IP=""
 WEB_COMMAND=()
 
-# The Harness home is an operator-owned layer: this script never creates,
-# rewrites or moves files in it.
+# This script ensures $DSH_HOME exists above, but never rewrites or moves
+# operator-owned files such as cordis.patch.yml.
 if [ "${1:-}" = "web" ]; then
     BIND_IP="$(resolve_bind_ip)"
 
